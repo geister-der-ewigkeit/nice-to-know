@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Nur das eigene Skript, nur Abfragen an die GW2-API -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/Xazq74+u0/CCeUPq9wE7h6oKr8NsDZxCLTWoSQc850='; style-src 'sha256-b2wuGOsUP3KAX1ILPPUzkicj7KXA5h94SFa4UCLECL0='; connect-src https://api.guildwars2.com; img-src 'self' https://render.guildwars2.com; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yoKzINwN78AKc6jJ2x/z/E4ePm2DMc4UregBu9FXtVg='; style-src 'sha256-C2BiEUaM9jYXGP1fPIu/EJ4VubgLPvQ7dyUOuEZdlbU='; connect-src https://api.guildwars2.com; img-src 'self' https://render.guildwars2.com; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
@@ -43,6 +43,9 @@ a:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: no-preference) {
   .kulisse::before { animation: schweben 7s ease-in-out infinite alternate; }
   .kulisse::after { animation: schweben 9s -4s ease-in-out infinite alternate; }
+  /* Die Seiten gehen weich ineinander über, der Kopf bleibt dabei stehen */
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .16s; }
 }
 @keyframes schweben {
   from { opacity: .1; }
@@ -205,6 +208,8 @@ input[type=search] { flex: 1 1 300px; min-width: 0; background: var(--tief); col
 .zeilen .kreis { width: 20px; height: 20px; border: 2px solid var(--rand); border-radius: 99px; flex: none; }
 .zeilen .kreis.voll { background: var(--gruen); border-color: var(--gruen); }
 .zeilen em { color: var(--leise); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zeilen .n:empty { flex: none; width: 52%; height: 8px; border-radius: 9px; background: var(--heller); }
+.zeilen li:nth-child(2n) .n:empty { width: 38%; }
 
 /* Handelsposten */
 .fortschritt.knapp { height: auto; min-height: 84px; padding-bottom: 10px; }
@@ -357,7 +362,7 @@ input[type=search] { flex: 1 1 300px; min-width: 0; background: var(--tief); col
     </section>
   </header>
 
-  <details class="key" id="keybox" open>
+  <details class="key" id="keybox" hidden>
     <summary>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="16" r="4"/><path d="m11 13 9-9m-4 4 3 3"/></svg>
       <span data-l="de">API-Key</span><span data-l="en">API key</span>
@@ -418,8 +423,11 @@ function el(tag, klasse, ...inhalt) {
   return e;
 }
 
+// Gleiches bleibt stehen, sonst gehen beim Neuzeichnen Klicks und Markierungen verloren
 function fuelle(e, ...inhalt) {
-  e.replaceChildren(...teile(inhalt));
+  const neu = e.cloneNode(false);
+  neu.append(...teile(inhalt));
+  if (!neu.isEqualNode(e)) e.replaceChildren(...neu.childNodes);
 }
 
 // wie join(), aber für Elemente
@@ -483,42 +491,55 @@ function richteSpracheEin(zeichneNeu) {
 // Key, API und Gilden-Events, gemeinsam für Gildenhalle und Nice to know
 
 // Letzter Stand eines Accounts, liegt immer beim zugehörigen Key
-const FORMAT = 2;  // hochzählen, wenn sich der Aufbau ändert
-const AUFBAU = {
-  gw2chars: x => Array.isArray(x.liste),
-  gw2stand: x => Array.isArray(x.rechte) && Object.values(x.R).every(Array.isArray),
-};
+const FORMAT = 3;  // hochzählen, wenn sich der Aufbau ändert
+// Morgen falsch oder nur für Mitglieder, deshalb nie dauerhaft
+const TAGESTEILE = ["konto", "taeglich", "woechentlich", "bosse", "truhen"];
+const NUR_IM_TAB = ["gilde", ...TAGESTEILE];
 const ablage = {
-  aus(ort, name, key) {
+  aus(ort, key) {
     try {
-      const x = JSON.parse(ort.lies(name));
-      return x.v === FORMAT && x.key === key.slice(-12) && AUFBAU[name](x) ? x : null;
+      const x = JSON.parse(ort.lies("gw2stand"));
+      return x.v === FORMAT && x.key === key.slice(-12) && x.R ? x : null;
     } catch { return null; }
   },
-  lies(name, key) {
-    return ablage.aus(sitzung, name, key) || ablage.aus(speicher, name, key);
+  lies(key) {
+    const stand = juengstes(ablage.aus(sitzung, key), ablage.aus(speicher, key));
+    return Array.isArray(stand.R.rechte) ? stand : juengstes();
   },
-  setze(name, key, inhalt) {
+  setze(key, teil, antwort, zeit) {
     if (sitzung.lies("gw2key") !== key) return;  // Key inzwischen gelöscht oder gewechselt
-    const dauerhaft = speicher.lies("gw2key") === key;
-    const stand = {...inhalt, v: FORMAT, key: key.slice(-12), zeit: Date.now()};
-    (dauerhaft ? speicher : sitzung).setze(name, JSON.stringify(stand));
-    if (dauerhaft) sitzung.setze(name, null);
+    const ort = speicher.lies("gw2key") === key && !NUR_IM_TAB.includes(teil) ? speicher : sitzung;
+    const neu = {R: {[teil]: antwort}, zeiten: {[teil]: zeit}};
+    const stand = {v: FORMAT, key: key.slice(-12), ...juengstes(neu, ablage.aus(ort, key))};
+    ort.setze("gw2stand", null);  // ist der Speicher voll, soll nichts Altes übrig bleiben
+    ort.setze("gw2stand", JSON.stringify(stand));
   },
   raeume() {  // wirft raus, was nicht zum Key passt
     for (const ort of [speicher, sitzung]) {
-      const key = ort.lies("gw2key");
-      for (const name of Object.keys(AUFBAU))
-        if (!ablage.aus(ort, name, key)) ort.setze(name, null);
+      if (!ablage.aus(ort, ort.lies("gw2key"))) ort.setze("gw2stand", null);
+      ort.setze("gw2chars", null);  // so hießen bis Januar 2027 die Charaktere
     }
   },
   vergiss() {
-    for (const name of Object.keys(AUFBAU)) {
-      sitzung.setze(name, null);
-      speicher.setze(name, null);
-    }
+    for (const ort of [speicher, sitzung]) ort.setze("gw2stand", null);
   },
 };
+
+const alter = zeit => Math.abs(Date.now() - zeit);  // abs, falls die Uhr verstellt war
+
+// Von jedem Teil die jüngste Antwort, ein anderer Tab hat vielleicht schon eine neuere gespeichert
+function juengstes(...staende) {
+  const R = {}, zeiten = {};
+  for (const stand of staende.filter(Boolean)) {
+    for (const teil of Object.keys(stand.R)) {
+      const zeit = Number(stand.zeiten?.[teil]) || 0;
+      if (teil in R && alter(zeiten[teil]) <= alter(zeit)) continue;
+      R[teil] = stand.R[teil];
+      zeiten[teil] = zeit;
+    }
+  }
+  return {R, zeiten};
+}
 
 // --- Meldung ---
 let MELDUNG = [() => "", ""];  // Funktion statt Text, wegen Sprachwechsel
@@ -591,9 +612,36 @@ function fehlertext(e) {
     "The GW2 API is not reachable right now. Please try again later.");
 }
 
-// Mit Abstand die langsamste Abfrage (bis 27 s), deshalb merken
-const CHARAKTERE = "characters?ids=all&v=2022-03-23T19:00:00.000Z";
+// Was die API schon beantwortet hat: R = Antworten, zeiten = wann gefragt
 const FRISCH = 5 * 60 * 1000;
+const NEU_GELADEN = performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state !== "zurück";
+history.replaceState(null, "");  // galt nur für dieses eine Mal
+
+class Stand {
+  constructor(key, vonSelbst) {
+    Object.assign(this, {key, ...ablage.lies(key), sparsam: vonSelbst && !NEU_GELADEN});
+  }
+
+  // Wer nur zwischen den Seiten wechselt, soll nicht jedes Mal warten. Der Knopf und F5 fragen immer.
+  reicht(teil) {
+    return this.sparsam && !NUR_IM_TAB.includes(teil) && alter(this.zeiten[teil]) < FRISCH;
+  }
+
+  async frage(teil, lade) {
+    if (this.reicht(teil)) return;
+    const zeit = Date.now();
+    this.merke(teil, await lade(this.key), zeit);
+  }
+
+  merke(teil, antwort, zeit) {
+    this.R[teil] = antwort;
+    this.zeiten[teil] = zeit;
+    ablage.setze(this.key, teil, antwort, zeit);
+  }
+}
+
+// Mit Abstand die langsamste Abfrage (bis 27 s)
+const holeCharaktere = async key => (await hole("characters?ids=all&v=2022-03-23T19:00:00.000Z", key)).map(kurz);
 
 function kurz(c) {
   const inv = {};
@@ -607,36 +655,27 @@ function kurz(c) {
   };
 }
 
-// sofort = gemerkter Stand, frisch = laufende Abfrage, beides kann null sein
-function charaktere(key, vonSelbst) {
-  const alt = ablage.lies("gw2chars", key);
-  const jung = alt && Math.abs(Date.now() - alt.zeit) < FRISCH;  // abs, falls die Uhr verstellt war
-  if (jung && vonSelbst) return {sofort: alt.liste, frisch: null};
-  const frisch = hole(CHARAKTERE, key).then(antwort => {
-    const liste = antwort.map(kurz);
-    ablage.setze("gw2chars", key, {liste});
-    return liste;
-  });
-  return {sofort: alt && alt.liste, frisch};
+// --- Gilde ---
+// Die Message of the Day sehen nur Mitglieder. Gemerkt werden daraus nur die Events, und nur im Tab.
+const kurzeGilde = ({motd, aetherium, favor, level}) =>
+  ({events: eventsAus(String(motd ?? "")), aetherium, favor, level});
+const GILDE_GILT = 60 * 60 * 1000;  // so lange stehen alte Events noch da, wenn keine Antwort kommt
+let MITGLIED = null;  // zu diesem Stand gehört, was gerade zu sehen ist
+let zeigeMine = () => {};  // setzt die Gildenseite selbst
+
+async function ladeGilde(stand, id) {
+  if (!stand.R.rechte.includes("guilds")) return zeigeGilde(null);
+  await stand.frage("gilde", key => hole(`guild/${id}`, key).then(kurzeGilde)).catch(() => {});
+  if (stand === MITGLIED) zeigeGilde(stand);
 }
 
-// --- Gilden-Events ---
-// Stehen in der Message of the Day. Die sehen nur Mitglieder, also nirgends speichern.
-let EVENTS = null;
-let zeigeGilde = () => {};  // setzt die Gildenseite selbst
-
-async function ladeEvents(id, key) {
-  const abfrage = EVENTS = hole(`guild/${id}`, key);
-  const gilde = await abfrage.catch(() => null);
-  if (abfrage !== EVENTS) return;
-  zeigeEvents(eventsAus(String(gilde?.motd ?? "")));
-  zeigeGilde(gilde);
-}
-
-function verwirfEvents() {
-  EVENTS = null;
-  zeigeEvents([]);
-  zeigeGilde(null);
+function zeigeGilde(stand) {
+  MITGLIED = stand;
+  const gilde = alter(stand?.zeiten.gilde) < GILDE_GILT ? stand.R.gilde : null;
+  const zeilen = Array.isArray(gilde?.events) ? gilde.events : [];
+  $("events").hidden = !zeilen.length;
+  fuelle($("events").querySelector("div"), zeilen.map(zeile => el("p", "", zeile)));
+  zeigeMine(gilde);
 }
 
 // Zeilen zwischen -----EVENTS----- und der nächsten Strichlinie
@@ -646,11 +685,6 @@ function eventsAus(nachricht) {
   const kopf = zeilen.findIndex(zeile => ["event", "events", "termine"].includes(woerter(zeile)));
   const ende = zeilen.findIndex((zeile, i) => i > kopf && (!woerter(zeile) || /^[-–—=_*~]{3}/.test(zeile)));
   return kopf >= 0 && ende >= 0 ? zeilen.slice(kopf + 1, ende) : [];
-}
-
-function zeigeEvents(zeilen) {
-  $("events").hidden = !zeilen.length;
-  fuelle($("events").querySelector("div"), zeilen.map(zeile => el("p", "", zeile)));
 }
 
 // --- Key ---
@@ -677,6 +711,7 @@ function vergissKey(ganz) {
   sitzung.setze("gw2key", null);
   if (ganz) speicher.setze("gw2key", null);
   ablage.vergiss();
+  zeigeGilde(null);
 }
 
 function keyAusFeld() {
@@ -693,22 +728,40 @@ function keyAusFeld() {
 }
 
 // nur der letzte Abgleich zählt
-let ABGLEICH = 0;
+let ABGLEICH = null;
 
 // Rückgabe: gilt dieser Abgleich noch? Nach jedem await fragen.
-function beginneAbgleich() {
-  const nummer = ++ABGLEICH;
+function beginneAbgleich(key) {
+  const dieser = ABGLEICH = {key};
   $("los").disabled = true;
-  return () => nummer === ABGLEICH;
+  return () => dieser === ABGLEICH;
 }
 
 function beendeAbgleich() {
-  ABGLEICH++;
+  ABGLEICH = null;
   $("los").disabled = false;
+}
+
+// Ob es den Key noch gibt, fragt jede Seite. Beim Seitenwechsel läuft das nebenher, dann steht schon alles da.
+async function pruefeUndLade(stand, vonSelbst, gilt, lade) {
+  const zeit = Date.now(), pruefung = rechteVon(stand.key);
+  if (!stand.reicht("rechte")) stand.R.rechte = await pruefung;
+  if (!gilt()) return;
+  merkeKey(stand.key, vonSelbst);
+  if (!vonSelbst) $("keybox").open = false;
+  const geprueft = pruefung.then(rechte => { if (gilt()) stand.merke("rechte", rechte, zeit); });
+  const geladen = lade().catch(async e => {
+    await pruefung;  // gibt es den Key nicht mehr, liegt es daran
+    throw e;
+  });
+  await Promise.all([geprueft, geladen]);
 }
 
 function richteKeyFeldEin(starte) {
   $("key").value = sitzung.lies("gw2key") || speicher.lies("gw2key") || "";
+  const bekannt = Boolean($("key").value);
+  $("keybox").open = !bekannt;
+  $("keybox").hidden = false;  // bis hierhin versteckt, sonst blitzt es beim Seitenwechsel auf
   zeigeHaken();
   ablage.raeume();
 
@@ -731,9 +784,10 @@ function richteKeyFeldEin(starte) {
   window.addEventListener("pageshow", e => {
     if (!e.persisted) return;
     beendeAbgleich();
+    history.replaceState("zurück", "");  // sonst zählt es als F5
     location.reload();
   });
-  return Boolean($("key").value);
+  return bekannt;
 }
 
 // --- Nice to know ---
@@ -896,7 +950,6 @@ function kosten(id, n) {
 const TAGESAUFGABEN = ["Tagesaufgaben", "dailies"];
 const istRunde = x => Array.isArray(x?.objectives) && Number.isInteger(x.meta_progress_complete)
   && x.meta_progress_complete < 50;  // für jeden Schritt wird ein Strich gezeichnet
-// tag = gilt nur bis zum Reset, wird nie gespeichert
 // passt = prüft die Antwort, ohne muss es eine Liste sein
 const TEILE = {
   lager: {pfad: "account/materials", rechte: ["inventories"], name: ["Materiallager", "Material Storage"]},
@@ -909,18 +962,26 @@ const TEILE = {
     name: ["Legendäre Waffenkammer", "Legendary Armory"]},
   rezepte: {pfad: "account/recipes", rechte: ["unlocks"], name: ["Rezepte", "recipes"]},
   meister: {pfad: "account/masteries", rechte: ["progression"], name: ["Beherrschungen", "masteries"]},
-  konto: {pfad: "account?v=2022-03-23T19:00:00.000Z", tag: true, rechte: [], name: TAGESAUFGABEN,
+  konto: {lade: holeZuletztGespielt, rechte: [], name: TAGESAUFGABEN,
     passt: x => Date.parse(x?.last_modified) > 0},
-  taeglich: {pfad: "account/wizardsvault/daily", tag: true, rechte: ["progression"], name: TAGESAUFGABEN,
+  taeglich: {pfad: "account/wizardsvault/daily", rechte: ["progression"], name: TAGESAUFGABEN,
     passt: istRunde},
-  woechentlich: {pfad: "account/wizardsvault/weekly", tag: true, rechte: ["progression"], name: TAGESAUFGABEN,
+  woechentlich: {pfad: "account/wizardsvault/weekly", rechte: ["progression"], name: TAGESAUFGABEN,
     passt: istRunde},
-  bosse: {pfad: "account/worldbosses", tag: true, rechte: ["progression"], name: TAGESAUFGABEN},
-  truhen: {pfad: "account/mapchests", tag: true, rechte: ["progression"], name: TAGESAUFGABEN},
-  preise: {rechte: [], name: ["Preise", "prices"]},
-  chars: {rechte: ["inventories", "characters"], name: ["Charaktere", "characters"]},
+  bosse: {pfad: "account/worldbosses", rechte: ["progression"], name: TAGESAUFGABEN},
+  truhen: {pfad: "account/mapchests", rechte: ["progression"], name: TAGESAUFGABEN},
+  preise: {lade: ladePreise, rechte: [], name: ["Preise", "prices"]},
+  chars: {lade: holeCharaktere, rechte: ["inventories", "characters"], name: ["Charaktere", "characters"]},
 };
-const TAGESTEILE = Object.keys(TEILE).filter(teil => TEILE[teil].tag);
+
+// Name und Gilden stehen auch in der Antwort, aber die braucht hier niemand
+async function holeZuletztGespielt(key) {
+  const {last_modified, access} = await hole("account?v=2022-03-23T19:00:00.000Z", key);
+  return {last_modified, access};
+}
+
+const DAUERTEILE = Object.keys(TEILE).filter(teil => !TAGESTEILE.includes(teil));
+const leer = teil => TAGESTEILE.includes(teil) ? null : [];  // null = unbekannt
 const RECHTE = {  // was ohne das Recht fehlt
   inventories: ["Bestand", "inventory"], characters: ["Taschen der Charaktere", "character bags"],
   wallet: ["Währungen", "currencies"], progression: ["Erfolge", "achievements"],
@@ -929,43 +990,26 @@ const RECHTE = {  // was ohne das Recht fehlt
 const RUESTUNG = {Guardian: "Heavy", Warrior: "Heavy", Revenant: "Heavy", Engineer: "Medium", Ranger: "Medium",
   Thief: "Medium", Elementalist: "Light", Mesmer: "Light", Necromancer: "Light"};
 
-// null = unbekannt
-const ohneAntwort = teil => TEILE[teil].tag ? null : [];
+let KONTO = null;  // die Antworten der API
+let A = null;      // und was die Ansichten daraus brauchen
 
-let A = null;
-let KEY = null;
+const darf = (teil, rechte = A.rechte) => TEILE[teil].rechte.every(recht => rechte.includes(recht));
 
-function neuesKonto(key) {
-  const chars = ablage.lies("gw2chars", key), stand = ablage.lies("gw2stand", key);
-  // ohne Taschen wäre der Stand falsch, außer der Key darf sie nicht lesen
-  const alt = stand && (chars || !stand.rechte.includes("characters")) ? stand : null;
-  const roh = Object.fromEntries(Object.keys(TEILE).map(teil => [teil, alt?.R[teil] || ohneAntwort(teil)]));
-  if (chars) roh.chars = chars.liste;
-  const zeiten = [alt, chars].filter(Boolean).map(x => x.zeit);
-  return {
-    key, roh, alt,
-    gefragt: Date.now(),
-    rechte: alt ? alt.rechte : [],
-    zeit: zeiten.length ? Math.min(...zeiten) : null,  // null = alles frisch
-    bekannt: alt ? Object.keys(TEILE).filter(teil => !TEILE[teil].tag) : chars ? ["chars"] : [],
-    offen: new Map(),
-    nicht: [],
-  };
+function neuesKonto(key, vonSelbst) {
+  const konto = Object.assign(new Stand(key, vonSelbst), {offen: new Map(), nicht: []});
+  const reset = Math.max(...Object.keys(RUNDEN).map(letzterReset));
+  if (!TAGESTEILE.some(teil => konto.zeiten[teil] < reset)) return konto;
+  for (const teil of TAGESTEILE) {  // von gestern
+    delete konto.R[teil];
+    delete konto.zeiten[teil];
+  }
+  return konto;
 }
 
-function starteAbfragen(konto, vonSelbst) {
-  const frage = teil => teil === "preise" ? ladePreise()
-    : teil === "chars" ? charaktere(konto.key, vonSelbst).frisch
-    : hole(TEILE[teil].pfad, konto.key);
-  for (const teil of Object.keys(TEILE)) {
-    if (!TEILE[teil].rechte.every(recht => konto.rechte.includes(recht))) {
-      konto.roh[teil] = ohneAntwort(teil);
-      continue;
-    }
-    const abfrage = frage(teil);
-    if (!abfrage) continue;  // gemerkte Charaktere sind frisch genug
-    konto.offen.set(teil, abfrage
-      .then(antwort => { konto.roh[teil] = geprueft(teil, antwort); })
+function starteAbfragen(konto) {
+  for (const [teil, {pfad, lade = key => hole(pfad, key)}] of Object.entries(TEILE)) {
+    if (konto.reicht(teil) || !darf(teil, konto.R.rechte)) continue;
+    konto.offen.set(teil, konto.frage(teil, async key => geprueft(teil, await lade(key)))
       .catch(() => { konto.nicht.push(teil); })
       .finally(() => konto.offen.delete(teil)));
   }
@@ -976,7 +1020,9 @@ function geprueft(teil, antwort) {
   return antwort;
 }
 
-const unbekannt = konto => [...konto.offen.keys()].filter(teil => !konto.bekannt.includes(teil));
+// Dafür kommt noch eine Antwort, und vom letzten Mal ist auch keine da
+const unbekannt = ({R, nicht}) =>
+  Object.keys(TEILE).filter(teil => !R[teil] && !nicht.includes(teil) && darf(teil, R.rechte));
 
 // PoF enthält HoT, die API nennt oft nur PoF
 const zugangAus = liste => new Set(liste.includes("PathOfFire") ? [...liste, "HeartOfThorns"] : liste);
@@ -998,28 +1044,24 @@ const lagerorte = roh => [
 ];
 
 function werteAus(konto) {
-  const {roh} = konto, orte = lagerorte(roh), kammer = zaehlePlaetze(roh.kammer);
+  const {R, zeiten, nicht} = konto;
+  const roh = Object.fromEntries(Object.keys(TEILE).map(teil => [teil, darf(teil, R.rechte) && R[teil] || leer(teil)]));
+  const aelteste = teile => Math.min(...teile.map(teil => zeiten[teil] || Date.now()));
+  const orte = lagerorte(roh), kammer = zaehlePlaetze(roh.kammer);
   const haupt = [...roh.chars].sort((a, b) => b.alter - a.alter)[0];  // der meistgespielte bestimmt die Rüstungsklasse
   return {
-    rechte: konto.rechte, laedt: unbekannt(konto), nicht: [...konto.nicht],
+    rechte: R.rechte, laedt: unbekannt(konto), nicht: [...nicht],
+    fertig: ![...unbekannt(konto), ...konto.offen.keys()].some(teil => DAUERTEILE.includes(teil)),
     inv: zaehle(orte.flatMap(ort => Object.entries(ort.inv))), kammer,
     orte: [...orte, {name: TEILE.kammer.name, inv: kammer, fest: true}],
-    zeit: new Date(konto.zeit || Date.now()), gefragt: konto.gefragt,
+    zeit: new Date(aelteste(DAUERTEILE)), gefragt: aelteste(TAGESTEILE),
     geld: Object.fromEntries(roh.geld.map(g => [g.id, g.value])),
-    erf: new Map(roh.erfolge.map(e => [e.id, e])),
+    erf: new Map(roh.erfolge.map(e => [e.id, e])), erfVom: zeiten.erfolge,
     rezepte: new Set(roh.rezepte),
     meister: Object.fromEntries(roh.meister.map(m => [m.id, (m.level || 0) + 1])),
     klasse: haupt ? RUESTUNG[haupt.beruf] : null,
     heute: Object.fromEntries(TAGESTEILE.map(teil => [teil, roh[teil]])),
   };
-}
-
-// die Charaktere merkt sich charaktere() selbst
-function sichere(konto) {
-  const bleibt = teil => teil !== "chars" && !TEILE[teil].tag;
-  if ([...konto.offen.keys(), ...konto.nicht].some(bleibt)) return;
-  const R = Object.fromEntries(Object.entries(konto.roh).filter(([teil]) => bleibt(teil)));
-  ablage.setze("gw2stand", konto.key, {rechte: konto.rechte, R, erf: ERF?.fehler ? null : ERF});
 }
 
 // --- Weg zur Legendary ---
@@ -1038,10 +1080,16 @@ const besitzt = l => Math.max(A.kammer[l.id] || 0, A.inv[l.id] || 0);
 const voll = l => besitzt(l) >= l.max;
 const passt = l => !l.klasse || !A.klasse || l.klasse === A.klasse;
 
+// Auf alten Handys dauert das, deshalb nur einmal je Stand und erst, wenn es jemand braucht
 function rechneAlle() {
+  if (E.size) return;
   E = new Map(LEG.map(l => [l.id, rechne(l)]));
   const wert = l => PREIS.get(l.id)?.verkauf || 0;
   REIHEN = [...LEG].sort((a, b) => E.get(b.id).p - E.get(a.id).p || wert(b) - wert(a) || a.id - b.id);
+  if (!UNBERUEHRT) return;
+  OFFEN.clear();
+  const oberste = vorn();
+  if (oberste) OFFEN.add(oberste.id);
 }
 
 // Clovers gehen auch für Fractal Relics, aber nur für die, die der Weg nicht selbst braucht
@@ -1214,6 +1262,8 @@ function werte(S, K, g) {
 function karte(l) {
   const S = E.get(l.id), oben = S.baum.kinder, {aufgaben, kaufbar} = zeilen(S);
   const weg = el("details", "weg", el("summary", "", T("Ganzer Weg", "Full path")), oben.map(K => ast(K)));
+  weg.open = WEGE.has(l.id);
+  weg.addEventListener("toggle", () => WEGE[weg.open ? "add" : "delete"](l.id));
   return [
     oben.length > 1 && el("div", "zutaten", oben.slice(0, 4).map(hauptzutat)),
     el("ul", "braucht", [...aufgaben.slice(0, 6), ...kaufbar.slice(0, aufgaben.length > 4 ? 2 : 4)].map(zeile)),
@@ -1369,6 +1419,7 @@ const SOFORT = 12;
 let FILTER = "alle", SUCHE = "", ALLES = false;
 let UNBERUEHRT = true;  // bis zum ersten Klick ist die oberste Zeile offen
 const OFFEN = new Set();
+const WEGE = new Set();
 const GRUPPEN = new Set();
 
 function ziele() {
@@ -1404,6 +1455,7 @@ function vorn() {
 }
 
 function legendarys() {
+  rechneAlle();
   const suche = mit(el("input"), {
     type: "search", id: "suche", value: SUCHE, "aria-label": T("Legendary suchen", "Search legendaries"),
     placeholder: `${T("Name oder Art, z. B.", "Name or type, e.g.")} ${name(30704)}`,
@@ -1424,10 +1476,7 @@ function filtere(art) {
   zeigeListe();
 }
 
-function zeigeListe() {
-  fuelle($("liste"), liste());
-  klappe();
-}
+const zeigeListe = () => fuelle($("liste"), liste());
 
 function liste() {
   const gesucht = SUCHE.trim().toLowerCase();
@@ -1458,12 +1507,13 @@ function gruppe({l, gleich}) {
 }
 
 function reihe(l) {
-  const fertig = voll(l), {p} = E.get(l.id);
+  const fertig = voll(l), {p} = E.get(l.id), offen = OFFEN.has(l.id);
   const zeile = knopf("", () => klappeZeile(l.id),
     symbol(l), el("span", "", el("strong", "", name(l.id)), el("small", "", artname(l))),
     el("span", "bz", fertig ? el("span", "chip f", T("hast du", "owned")) : balken(p)),
     el("span", "p", fertig ? "✓" : prozent(p)));
-  return el("div", "reihe", mit(zeile, {"data-auf": l.id, "aria-expanded": false}), stern(l.id));
+  return el("div", "reihe", mit(zeile, {"data-auf": l.id, "aria-expanded": offen}), stern(l.id),
+    offen && el("div", "innen", karte(l)));
 }
 
 function stern(id) {
@@ -1519,15 +1569,16 @@ const sauber = text => String(text || "").replace(/<br\s*\/?>/gi, " ").replace(/
 
 // ab 80 %, null = Antwort fehlt noch
 async function ladeErfolge() {
-  const en = EN;
+  const en = EN, alles = ERFALLE, vom = A.erfVom;
   if (A.laedt.includes("erfolge")) return null;
   if (A.nicht.includes("erfolge") && !A.erf.size) return {en, fehler: true};
+  if (ERF && ERF.vom === vom && ERF.en === en && (ERF.alles || !alles)) return ERF;
   const weit = [...A.erf.values()].filter(x => !x.done && x.max && (x.current || 0) / x.max >= .8
     && x.unlocked !== false && (imFestival(x.id) || !AUS.has(x.id)));
   try {
     const von = await details("achievements", weit.map(x => x.id));
     const alle = weit.filter(x => von(x.id)).map(x => bewerte(x, von(x.id))).sort((a, b) => b.wert - a.wert);
-    return {en, liste: await beschreibe(ERFALLE ? alle : alle.slice(0, 10)), gesamt: alle.length};
+    return {en, alles, vom, liste: await beschreibe(alles ? alle : alle.slice(0, 10)), gesamt: alle.length};
   } catch { return {en, fehler: true}; }
 }
 
@@ -1654,8 +1705,6 @@ function letzterReset(art) {
 const vorDemReset = art => A.gefragt < letzterReset(art);
 const giltNoch = art => !vorDemReset(art) && Date.parse(A.heute.konto.last_modified) >= letzterReset(art);
 
-const darf = teil => TEILE[teil].rechte.every(recht => A.rechte.includes(recht));
-const kommtNoch = (...teile) => teile.some(teil => !A.heute[teil] && !A.nicht.includes(teil) && darf(teil));
 const laedtText = () => T("Lädt noch …", "Still loading …");
 
 function dauer(ms) {
@@ -1697,7 +1746,7 @@ const abholen = () => el("span", "chip f", T("abholen", "claim"));
 // Offene Ziele bringen auch nach der Belohnung noch Astral Acclaim
 function rundenstand(art) {
   const v = A.heute[art];
-  if (kommtNoch(art, "konto")) return {hinweis: laedtText()};
+  if (laedt(art, "konto")) return {laedt: true};
   if (!v || !A.heute.konto) return {hinweis: T("Nicht geladen.", "Not loaded.")};
   if (vorDemReset(art)) return {hinweis: T("Vor dem Reset geladen, bitte die Seite neu laden.",
     "Loaded before the reset, please reload the page.")};
@@ -1718,7 +1767,18 @@ function zieleKarte() {
   const wovon = mitFokus(link(wort(RUNDEN[art].ziele), seite("Wizard's Vault")), "vault");
   return [
     kartenkopf(wovon, wahl(namen, art, neu => { RUNDE = neu; })),
-    stand[art].hinweis ? el("p", "leer fortschritt", stand[art].hinweis) : zielstand(stand[art], RUNDEN[art]),
+    stand[art].laedt ? zielplatz()
+      : stand[art].hinweis ? el("p", "leer fortschritt", stand[art].hinweis) : zielstand(stand[art], RUNDEN[art]),
+  ];
+}
+
+// So hoch wie vier Ziele, sonst rutscht am Handy alles darunter nach
+function zielplatz() {
+  const viermal = bau => Array.from({length: 4}, bau);
+  return [
+    el("div", "fortschritt", el("p", "", el("b", "", el("span", "", laedtText()))),
+      el("div", "schritte", viermal(() => el("i")))),
+    mit(el("ul", "zeilen", viermal(() => standZeile("", 0, 0))), {"aria-hidden": true}),
   ];
 }
 
@@ -1788,7 +1848,6 @@ function terminKopf() {
 }
 
 function terminKarte(art, kopf) {
-  if (A && kommtNoch("konto", "bosse", "truhen")) return [kopf, el("p", "leer fortschritt", laedtText())];
   const stand = TERMINE[art] ??= {};
   if (stand.gewaehlt?.bis < Date.now()) stand.gewaehlt = null;  // vorbei
   const liste = termine(art), erster = liste.find(t => t.name[1] === stand.gewaehlt?.name) || liste[0];
@@ -1797,7 +1856,7 @@ function terminKarte(art, kopf) {
   return [
     kopf, grosserTermin(erster),
     el("div", "zeilen", rest.slice(0, stand.alle ? rest.length : DANACH).map(terminZeile)),
-    !stand.alle && rest.length > DANACH && mitFokus(alleZeigen(() => { stand.alle = true; }), `alle ${art}`),
+    !stand.alle && rest.length > DANACH && mitFokus(alleZeigen(() => { TERMINE[art].alle = true; }), `alle ${art}`),
   ];
 }
 
@@ -1815,17 +1874,20 @@ function grosserTermin(t) {
 const uhrzeit = zeit => new Date(zeit).toLocaleTimeString(region(), {hour: "2-digit", minute: "2-digit"});
 
 function terminZeile(t) {
+  const start = Date.now() + t.in * MINUTE;
   const waehle = waehler(() => {
-    TERMINE[t.art].gewaehlt = {name: t.name[1], bis: Date.now() + (t.in + NOCH_DABEI) * MINUTE};
+    TERMINE[t.art].gewaehlt = {name: t.name[1], bis: start + NOCH_DABEI * MINUTE};
   });
   return mitFokus(knopf("", waehle, bild(t.bild), el("span", "n", wort(t.name)),
-    el("em", "", t.in <= 0 ? T("läuft", "now") : uhrzeit(Date.now() + t.in * MINUTE))), t.name[1]);
+    el("em", "", t.in <= 0 ? T("läuft", "now") : uhrzeit(start))), t.name[1]);
 }
 
 function zeichneKarten() {
   const karten = document.querySelector(".karten"), fokus = document.activeElement?.dataset.f;
   if (!karten) return;
-  karten.replaceWith(A ? ansicht().inhalt() : ohneKey());
+  const neue = A ? ansicht().inhalt() : ohneKey();
+  if (neue.isEqualNode(karten)) return;
+  karten.replaceWith(neue);
   if (fokus) document.querySelector(`.karten [data-f="${CSS.escape(fokus)}"]`)?.focus({preventScroll: true});
 }
 
@@ -1849,7 +1911,7 @@ async function frischeHandel() {
   const zuSehen = ansicht().id === "handel" && !document.hidden;
   const frisch = Math.abs(Date.now() - HANDEL_UM) < MINUTE;  // abs, falls die Uhr verstellt war
   if (!zuSehen || frisch || HANDEL_LAEDT || !A?.rechte.includes("tradingpost")) return;
-  const abfrage = HANDEL_LAEDT = ladeHandel(KEY);
+  const abfrage = HANDEL_LAEDT = ladeHandel(KONTO.key);
   const neu = await abfrage.catch(() => null);
   if (abfrage !== HANDEL_LAEDT) return;  // Key inzwischen gelöscht oder gewechselt
   HANDEL_LAEDT = null;
@@ -2058,7 +2120,7 @@ async function ladeAeltere(art) {
     while (!reichtZurueck(buch)) {
       // Mindestens 20 bekannte Geschäfte fragt jede Seite mit ab. Kommt keins davon vor, fehlt etwas dazwischen.
       const da = buch.eintraege.length, nummer = Math.ceil(da / JE_ABFRAGE), je = Math.floor((da - 20) / nummer);
-      const seite = await hole(`commerce/transactions/history/${art}?page_size=${je}&page=${nummer}`, KEY);
+      const seite = await hole(`commerce/transactions/history/${art}?page_size=${je}&page=${nummer}`, KONTO.key);
       if (VERLAUF[art] !== buch) return;  // Key gewechselt oder neu begonnen
       const eintraege = vereine(buch.eintraege, seite), bisEnde = seite.length < je;
       const nichtsNeues = eintraege?.length === buch.eintraege.length && !bisEnde;
@@ -2196,18 +2258,25 @@ let NAMEN_FEHLEN = false, WONACH = "", ALLE_FUNDE = false;
 
 const mitMaus = () => matchMedia("(hover: hover)").matches;
 const glatt = text => text.toLowerCase().replace(/’/g, "'");  // iPhones tippen ’
-const ohneNamen = () => A.orte.flatMap(ort => Object.keys(ort.inv)).filter(id => !NAMEN.has(id));
+const allesIm = orte => orte.flatMap(ort => Object.keys(ort.inv));
+const ohneNamen = () => allesIm(A.orte).filter(id => !NAMEN.has(id));
 
 // Erst für die Suche, manche haben Tausende Gegenstände.
 // Klappt es nicht, erst beim nächsten Öffnen oder Abgleich nochmal.
 async function ladeNamen() {
   if (NAMEN_FEHLEN) return;
-  const ids = ohneNamen(), key = KEY;
+  const ids = ohneNamen(), {key} = KONTO;
   if (!ids.length) return;
   try {
     await holeNamen(ids);
-  } catch { NAMEN_FEHLEN = key === KEY; }  // sonst gehört der Fehler zum vorigen Account
+    if (key === KONTO?.key) merkeNamen();
+  } catch { NAMEN_FEHLEN = key === KONTO?.key; }  // sonst gehört der Fehler zum vorigen Account
   zeichneFunde();
+}
+
+function merkeNamen() {
+  const namen = [...new Set(allesIm(A.orte))].map(id => [id, NAMEN.get(id)]).filter(([, x]) => x);
+  KONTO.merke("namen", namen, Date.now());
 }
 
 function woLiegt() {
@@ -2406,23 +2475,19 @@ function zeichneStand() {
       + "and monuments are, which achievements are almost done, and where your things are."));
   const live = ansicht().id === "handel" && HANDEL?.zeit;
   const zeit = (live || A.zeit).toLocaleString(region(), {...tagUndMonat(), hour: "2-digit", minute: "2-digit"});
-  fuelle($("stand"), T(`Stand ${zeit} Uhr`, `As of ${zeit}`), live && (HANDEL.fehler
-    ? T(", gerade keine Antwort", ", no response right now") : T(", jede Minute neu", ", updated every minute")));
+  fuelle($("stand"), T(`Stand ${zeit} Uhr`, `As of ${zeit}`),
+    live && HANDEL.fehler ? T(", gerade keine Antwort", ", no response right now")
+    : live ? T(", jede Minute neu", ", updated every minute")
+    : !A.fertig && T(", lädt noch …", ", still loading …"));
 }
 
-// Aufgeklappte Wege und der Cursor in der Suche bleiben, wo sie sind
+// Der Cursor in der Suche bleibt, wo er ist
 function zeichne() {
   zeichneStand();
-  $("titel").textContent = A ? wort(ansicht().titel) : "Nice to know";
+  fuelle($("titel"), A ? wort(ansicht().titel) : "Nice to know");
   if (!A) return fuelle($("inhalt"), ohneKey());
 
-  const wege = [...document.querySelectorAll(".weg[open]")].map(weg => weg.dataset.weg);
   const marke = document.activeElement?.id === "suche" && [$("suche").selectionStart, $("suche").selectionEnd];
-  if (UNBERUEHRT) {
-    OFFEN.clear();
-    const oberste = A.rechte.includes("inventories") && !laedt("lager", "bank") && vorn();
-    if (oberste) OFFEN.add(oberste.id);
-  }
   const jetzt = ansicht();
   if (jetzt.id === "handel") frischeHandel();
   if (jetzt.id === "wo") {
@@ -2434,8 +2499,6 @@ function zeichne() {
   fuelle($("inhalt"), el("div", "seite",
     mit(el("nav", "menue", menue), {"aria-label": T("Abschnitte", "Sections")}),
     el("div", "", jetzt.inhalt())));
-  klappe();
-  for (const weg of document.querySelectorAll(".weg")) weg.open = wege.includes(weg.dataset.weg);
   if (marke && $("suche")) {
     $("suche").focus({preventScroll: true});
     $("suche").setSelectionRange(...marke);
@@ -2458,41 +2521,41 @@ let LAUF = 0;  // nur der letzte Aufruf von zeige() zählt
 // Erst zeichnen, was da ist, und nochmal, wenn Orderbücher und Erfolge geladen sind
 async function zeige() {
   const lauf = ++LAUF;
+  const danach = tu => ergebnis => { if (lauf === LAUF) tu(ergebnis); };
   zeichne();
   if (!A) return;
   await Promise.all([
-    ladeBuecher([...OFFEN].map(id => E.get(id))).then(() => { if (lauf === LAUF) zeichne(); }),
-    ladeZiele().then(ziele => {
-      if (lauf !== LAUF) return;
+    ladeBuecher([...E.values()].filter(S => OFFEN.has(S.baum.id))).then(danach(() => zeichneNur("legendarys"))),
+    ladeZiele().then(danach(ziele => {
       ZIELE = ziele;
       zeichneHeute();
-    }),
-    ladeErfolge().then(erf => {
-      if (lauf !== LAUF) return;
+    })),
+    ladeErfolge().then(danach(erf => {
+      if (erf?.liste && erf !== ERF) KONTO.merke("erf", erf, erf.vom);
       ERF = erf;
-      zeichne();
-    }),
+      zeichneNur("erfolge");
+    })),
   ]);
 }
+
+const zeichneNur = id => { if (ansicht().id === id) zeichne(); };
 
 // --- Abgleich ---
 async function abgleichen(vonSelbst = false) {
   const key = keyAusFeld();
-  if (key && $("los").disabled) return;  // läuft schon
-  verwirfEvents();
-  if (key !== KEY) vergissAccount();
+  if (key && key === ABGLEICH?.key) return;  // läuft schon
+  zeigeGilde(null);
+  if (KONTO && key !== KONTO.key) vergissAccount();
   if (!key) return beendeAbgleich();
-  const gilt = beginneAbgleich();
+  const gilt = beginneAbgleich(key), konto = zeigeGemerktes(key, vonSelbst);
+  zeigeGilde(konto);
   NAMEN_FEHLEN = false;
-  sag(() => T("Frage die GW2-API ab …", "Asking the GW2 API …"));
+  if (!vonSelbst || !A) sag(() => T("Frage die GW2-API ab …", "Asking the GW2 API …"));
   try {
-    const konto = zeigeGemerktes(key);
-    konto.rechte = await rechteVon(key);
-    if (!gilt()) return;
-    merkeKey(key, vonSelbst);
-    if (!vonSelbst) $("keybox").open = false;
-    if (konto.rechte.includes("guilds")) ladeEvents(D.gilde, key);
-    await ladeKonto(konto, vonSelbst, gilt);
+    await pruefeUndLade(konto, vonSelbst, gilt, () => {
+      ladeGilde(konto, D.gilde);
+      return ladeKonto(konto, gilt);
+    });
   } catch (e) {
     if (gilt()) brichAb(e);
   } finally {
@@ -2508,13 +2571,13 @@ function brichAb(e) {
   if (!(e instanceof ApiFehler)) ablage.vergiss();  // vielleicht lag es am gemerkten Stand
   if (!A) return meldeFehler(() => fehlertext(e));
   sag(() => fehlertext(e), "fehler");  // am Key liegt es nicht, also bleibt das Feld zu
-  A.nicht.push(...TAGESTEILE);
+  Object.assign(A, {nicht: [...A.nicht, ...A.laedt], laedt: [], fertig: true});
   if (ERF?.en !== EN) ERF = {en: EN, fehler: true};
   zeichne();
 }
 
 function vergissAccount() {
-  A = KEY = ERF = null;
+  A = KONTO = ERF = null;
   TERMINE = {};
   WONACH = "";
   ALLE_FUNDE = false;
@@ -2527,55 +2590,52 @@ function vergissAccount() {
 }
 
 function uebernimm(konto) {
+  KONTO = konto;
   A = werteAus(konto);
-  KEY = konto.key;
-  rechneAlle();
+  E = new Map();
 }
 
-function zeigeGemerktes(key) {
-  const konto = neuesKonto(key);
-  ERF = konto.alt?.erf || null;
-  if (!konto.alt) return konto;
+// Steht beim Seitenwechsel schon im ersten Bild, die API braucht dafür manchmal viele Sekunden
+function zeigeGemerktes(key, vonSelbst) {
+  const konto = neuesKonto(key, vonSelbst);
+  if (!konto.R.rechte) return konto;
   try {
-    merkePreise(konto.roh.preise);
+    merkePreise(konto.R.preise || []);
+    for (const [id, x] of konto.R.namen || []) NAMEN.set(id, x);
+    ERF = konto.R.erf || null;
     uebernimm(konto);
     zeichne();
-    sag(() => T("Aktualisiere …", "Updating …"));
+    sag(() => luecken(konto), "warn");
     return konto;
   } catch {
     ablage.vergiss();
     vergissAccount();
-    return neuesKonto(key);
+    return neuesKonto(key, vonSelbst);
   }
 }
 
 // Nach jeder Antwort zeichnen, irgendeine hängt bei der API gern mal
-async function ladeKonto(konto, vonSelbst, gilt) {
-  starteAbfragen(konto, vonSelbst);
+async function ladeKonto(konto, gilt) {
+  starteAbfragen(konto);
   const bestand = ["lager", "bank", "geteilt", "geld"].map(teil => konto.offen.get(teil));
-  if (!konto.alt) await Promise.race([Promise.all(bestand), warte(1000)]);  // sonst steht kurz überall "Lädt noch"
+  if (!A) await Promise.race([Promise.all(bestand), warte(1000)]);  // sonst steht kurz überall "Lädt noch"
   while (gilt() && konto.offen.size) {
     uebernimm(konto);
+    sag(() => luecken(konto), "warn");
     zeige().catch(() => {});  // Fehler kommen spätestens beim letzten Mal
-    sichere(konto);
-    const fehlt = unbekannt(konto);
-    sag(() => !fehlt.length ? T("Aktualisiere …", "Updating …")
-      : T(`Lädt noch: ${teilnamen(fehlt)}. Die Zahlen können sich gleich noch ändern …`,
-        `Still loading: ${teilnamen(fehlt)}. The numbers may still change …`));
     await Promise.race(konto.offen.values());
     await warte(250);
   }
   if (!gilt()) return;
-  if (!konto.nicht.some(teil => konto.bekannt.includes(teil))) konto.zeit = null;
   uebernimm(konto);
   sag(() => luecken(konto), "warn");
+  if (darf("lager")) rechneAlle();  // dann sind die Legendarys beim ersten Klick schon fertig
   await zeige();
-  sichere(konto);
 }
 
 const teilnamen = liste => [...new Set(liste.map(teil => wort(TEILE[teil].name)))].join(", ");
 
-function luecken({rechte, nicht}) {
+function luecken({R: {rechte}, nicht}) {
   const ohne = Object.keys(RECHTE).filter(recht => !rechte.includes(recht));
   const namen = ohne.map(recht => `${T(`„${recht}“`, `“${recht}”`)} (${wort(RECHTE[recht])})`).join(", ");
   const teile = teilnamen(nicht);
@@ -2599,13 +2659,11 @@ function starte() {
     $("wonach")?.blur();  // manche Browser lassen den Fokus im Feld, dann bliebe das Menü in der alten Sprache
     zeige();
   });
-  zeichne();
+  if (bekannt) abgleichen(true);
+  if (!A) zeichne();
   setInterval(zeichneHeute, 30 * 1000);
   setInterval(frischeHandel, 10 * 1000);
   document.addEventListener("visibilitychange", frischeHandel);
-  if (!bekannt) return;
-  $("keybox").open = false;
-  abgleichen(true);
 }
 
 // nicht in fremde Seiten einbetten lassen, per Header geht das bei GitHub Pages nicht
